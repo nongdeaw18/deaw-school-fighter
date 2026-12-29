@@ -248,12 +248,12 @@ const server = http
       res.writeHead(200, { "Content-Type": ct, "Cache-Control": "no-store" });
       return res.end(data);
     }
-    if (!/^(media\.js|assets-manifest\.json|(index|admin|runner)\.html|(style|studio)\.css|config\.js|config\/dsf-config\.json|js\/[a-zA-Z0-9_./-]+\.js)$/.test(name))
+    if (!/^(media\.js|assets-manifest\.json|(index|admin|runner|action)\.html|(style|studio|weather-overlay|action-arena)\.css|config\.js|config\/[a-zA-Z0-9_.-]+\.json|js\/[a-zA-Z0-9_./-]+\.js)$/.test(name))
       return res.writeHead(404).end();
     try {
       let data = await readFile(new URL("../" + name, import.meta.url));
       if (name === "config.js" && process.env.DSF_API)
-        data = "export const SERVER_URL=" + JSON.stringify(process.env.DSF_API);
+        data = "export const SERVER_URL=" + JSON.stringify(process.env.DSF_API) + ";\nexport const FIREBASE_RTDB_URL=\"\";\n";
       res.writeHead(200, {
         "Content-Type": (types[extname(name)] || "application/octet-stream") + "; charset=utf-8",
         "Cache-Control": "no-store",
@@ -262,6 +262,20 @@ const server = http
     } catch {
       res.writeHead(404).end();
     }
-  })
-const PORT = Number(process.env.PORT || 8080);
-  server.listen(PORT, "127.0.0.1", () => console.log("http://127.0.0.1:" + PORT));
+  });
+
+const explicitPort = process.env.PORT ? Number(process.env.PORT) : null;
+let port = explicitPort || 8080;
+const maxPort = explicitPort ? port : port + 10;
+
+server.on("error", (err) => {
+  if (err.code === "EADDRINUSE" && port < maxPort) {
+    port += 1;
+    server.listen(port, "127.0.0.1");
+    return;
+  }
+  console.error(err);
+  process.exit(1);
+});
+
+server.listen(port, "127.0.0.1", () => console.log("http://127.0.0.1:" + port));
