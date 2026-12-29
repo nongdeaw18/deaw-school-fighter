@@ -1200,6 +1200,16 @@ function startArena(mode) {
     elapsed: 0,
     nextBossKill: 32,
     dangerTier: 1,
+    // Hit sparks particles & ambient motes
+    particles: [],
+    motes: Array.from({ length: 28 }, () => ({
+      x: Math.random() * ARENA_W,
+      y: Math.random() * ARENA_H,
+      vx: -18 - Math.random() * 28,
+      vy: 14 + Math.random() * 22,
+      r: 1.5 + Math.random() * 2.5,
+      a: 0.25 + Math.random() * 0.45,
+    })),
     bannerTimer: 0,
     keys: {},
     joyX: 0,
@@ -1252,6 +1262,8 @@ function startArena(mode) {
     root.querySelector("#aa-night-veil")?.classList.toggle("active", battle.isNight);
     const badge = root.querySelector("#hud-time-badge");
     if (badge) badge.textContent = `${battle.isNight ? "🌙 กลางคืน" : "☀️"} ${battle.weather.name}`;
+    // Night darkness is now rendered as a smooth hero-centered spotlight on Canvas!
+    root.querySelector("#aa-night-veil")?.classList.remove("active");
   };
 
   const spawnEnemy = (tpl, hpScale, atkScale, spawnX, spawnY, variantKey = "normal") => {
@@ -1372,6 +1384,23 @@ function startArena(mode) {
     }
   };
 
+  const spawnSparks = (x, y, color = "#fde047", count = 8, speed = 180) => {
+    if (!battle) return;
+    for (let i = 0; i < count; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = speed * (0.45 + Math.random() * 0.85);
+      battle.particles.push({
+        x, y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 35,
+        r: 2.5 + Math.random() * 3.5,
+        color,
+        life: 0.28 + Math.random() * 0.22,
+        maxLife: 0.5,
+      });
+    }
+  };
+
   const addPopup = (x, y, text, color = "#fff", size = 18) => {
     battle.popups.push({ x, y, text, color, size, life: 0.75, vy: -52 });
   };
@@ -1405,6 +1434,7 @@ function startArena(mode) {
     e.stateTimer = 0.22;
     if (Math.hypot(e.x - hero.x, e.y - hero.y) <= getHeroVision()) {
       const color = isCrit ? "#fde047" : mu.label === "win" ? "#f87171" : mu.label === "lose" ? "#cbd5e1" : "#ffffff";
+      spawnSparks(e.x, e.y - 36 * e.scale, color, isCrit ? 12 : 6, isCrit ? 240 : 155);
       addPopup(e.x + (Math.random() - 0.5) * 20, e.y - 78 * e.scale, `${isCrit ? "CRIT " : ""}-${dmg}`, color, isCrit ? 22 : 17);
     }
     if (e.hp <= 0) {
@@ -1457,6 +1487,7 @@ function startArena(mode) {
       hero.atk += 3;
       if (profile.level % 2 === 0) hero.def += 1;
       battle.slashFx.push({ x: hero.x, y: hero.y - 34, r: 120, color: "#fde047", life: 0.45, maxLife: 0.45 });
+      spawnSparks(hero.x, hero.y - 40, "#fde047", 20, 260);
       showBanner(`⬆️ LEVEL UP! Lv.${profile.level}`, false);
       saveProfile();
       need = getExpForNextLevel(profile.level);
@@ -2068,6 +2099,16 @@ function startArena(mode) {
       if (battle.guardianFx) { battle.guardianFx.life -= dt; if (battle.guardianFx.life <= 0) battle.guardianFx = null; }
       if (battle.petFx) { battle.petFx.life -= dt; if (battle.petFx.life <= 0) battle.petFx = null; }
       for (let i = battle.slashFx.length - 1; i >= 0; i--) { battle.slashFx[i].life -= dt; if (battle.slashFx[i].life <= 0) battle.slashFx.splice(i, 1); }
+      for (let i = battle.particles.length - 1; i >= 0; i--) {
+        const pt = battle.particles[i];
+        pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.vy += 320 * dt; pt.life -= dt;
+        if (pt.life <= 0) battle.particles.splice(i, 1);
+      }
+      for (const m of battle.motes) {
+        m.x += m.vx * dt; m.y += m.vy * dt;
+        if (m.x < -10) m.x = ARENA_W + 10;
+        if (m.y > ARENA_H + 10) m.y = -10;
+      }
       for (let i = battle.popups.length - 1; i >= 0; i--) {
         battle.popups[i].y += battle.popups[i].vy * dt;
         battle.popups[i].life -= dt;
@@ -2152,10 +2193,14 @@ function startArena(mode) {
         }
       }
     }
-    // Subtle arena edge border
-    ctx.strokeStyle = "rgba(250,204,21,0.35)";
-    ctx.lineWidth = 6;
-    ctx.strokeRect(WALK_LEFT - 16, WALK_TOP - 16, WALK_RIGHT - WALK_LEFT + 32, WALK_BOTTOM - WALK_TOP + 32);
+    // Soft glowing arena boundary line (instead of flat box)
+    ctx.save();
+    ctx.setLineDash([18, 12]);
+    ctx.strokeStyle = "rgba(250,204,21,0.42)";
+    ctx.lineWidth = 4;
+    ctx.strokeRect(WALK_LEFT - 14, WALK_TOP - 14, WALK_RIGHT - WALK_LEFT + 28, WALK_BOTTOM - WALK_TOP + 28);
+    ctx.setLineDash([]);
+    ctx.restore();
 
     // Telegraphs — STRICT FOG: circle checks center dist, line checks owner dist!
     for (const tg of battle.telegraphs) {
@@ -2163,33 +2208,61 @@ function startArena(mode) {
         ? Math.hypot(tg.x - hero.x, tg.y - hero.y)
         : (tg.owner ? Math.hypot(tg.owner.x - hero.x, tg.owner.y - hero.y) : Math.hypot(tg.x - hero.x, tg.y - hero.y));
       if (checkDist > vis) continue;
+      const prog = Math.min(1, 1 - tg.t / tg.maxT);
       if (tg.type === "circle") {
-        ctx.fillStyle = `rgba(239,68,68,${0.18 + (1 - tg.t / tg.maxT) * 0.25})`;
+        ctx.save();
+        ctx.fillStyle = `rgba(239,68,68,${0.12 + prog * 0.22})`;
         ctx.beginPath(); ctx.ellipse(tg.x, tg.y, tg.r, tg.r * 0.56, 0, 0, Math.PI * 2); ctx.fill();
-        ctx.strokeStyle = "#fca5a5"; ctx.lineWidth = 2; ctx.stroke();
+        ctx.strokeStyle = "#fca5a5"; ctx.lineWidth = 2.5; ctx.stroke();
+        // Expanding inner danger fill ring
+        ctx.strokeStyle = "rgba(254,202,202,0.85)"; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.ellipse(tg.x, tg.y, tg.r * prog, tg.r * 0.56 * prog, 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.restore();
       } else {
-        ctx.strokeStyle = "rgba(248,113,113,0.75)";
-        ctx.lineWidth = 18;
+        ctx.save();
+        ctx.strokeStyle = `rgba(239,68,68,${0.25 + prog * 0.35})`;
+        ctx.lineWidth = 26;
         ctx.beginPath(); ctx.moveTo(tg.x, tg.y); ctx.lineTo(tg.x + tg.dx * tg.len, tg.y + tg.dy * tg.len); ctx.stroke();
+        ctx.strokeStyle = "rgba(254,202,202,0.85)";
+        ctx.lineWidth = 3;
+        ctx.setLineDash([14, 10]);
+        ctx.beginPath(); ctx.moveTo(tg.x, tg.y); ctx.lineTo(tg.x + tg.dx * tg.len, tg.y + tg.dy * tg.len); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
       }
     }
 
-    // Subtle vision radius glow (helps player feel Archer vs Tank vision!)
-    ctx.strokeStyle = battle.isNight ? "rgba(250,204,21,0.22)" : "rgba(255,255,255,0.08)";
+    // Smooth dashed vision radius ring (helps player feel Archer vs Tank vision!)
+    ctx.save();
+    ctx.setLineDash([12, 16]);
+    ctx.strokeStyle = battle.isNight ? "rgba(250,204,21,0.34)" : "rgba(255,255,255,0.14)";
     ctx.lineWidth = 2;
     ctx.beginPath(); ctx.ellipse(hero.x, hero.y, vis, vis * 0.72, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
 
-    // Loots on ground (STRICT FOG: hidden outside vision radius!)
+    // Loots on ground (STRICT FOG: hidden outside vision radius!) — bobbing + tier glow!
+    const bob = Math.sin(ts * 0.006) * 4;
     for (const l of battle.loots) {
       if (Math.hypot(l.x - hero.x, l.y - hero.y) > vis) continue;
       if (l.type === "gear" && l.gear) {
         const gi = loadSimpleImg(l.gear.img);
-        ctx.fillStyle = TIER_COLORS[l.gear.tier]?.bg || "rgba(250,204,21,0.3)";
-        ctx.beginPath(); ctx.arc(l.x, l.y - 12, 18, 0, Math.PI * 2); ctx.fill();
-        if (gi?.complete) ctx.drawImage(gi, l.x - 16, l.y - 28, 32, 32);
+        const tc = TIER_COLORS[l.gear.tier] || TIER_COLORS[1];
+        ctx.save();
+        ctx.shadowColor = tc.border;
+        ctx.shadowBlur = l.gear.tier >= 3 ? 16 : 8;
+        ctx.fillStyle = tc.bg;
+        ctx.beginPath(); ctx.arc(l.x, l.y - 12 + bob, 20, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = tc.border; ctx.lineWidth = 2; ctx.stroke();
+        if (gi?.complete) ctx.drawImage(gi, l.x - 16, l.y - 28 + bob, 32, 32);
+        ctx.restore();
       } else {
-        ctx.font = "20px sans-serif"; ctx.textAlign = "center";
-        ctx.fillText(l.type === "coin" ? "💰" : l.type === "ticket" ? "🎟️" : "💚", l.x, l.y);
+        ctx.save();
+        ctx.shadowColor = l.type === "ticket" ? "#e879f9" : l.type === "coin" ? "#facc15" : "#4ade80";
+        ctx.shadowBlur = 10;
+        ctx.font = "22px sans-serif"; ctx.textAlign = "center";
+        ctx.fillText(l.type === "coin" ? "💰" : l.type === "ticket" ? "🎟️" : "💚", l.x, l.y + bob);
+        ctx.restore();
       }
     }
 
@@ -2237,33 +2310,100 @@ function startArena(mode) {
       ctx.drawImage(battle.petFx.img, battle.petFx.x - 28, battle.petFx.y - 52, 56, 56);
     }
 
-    // Slash / Burst FX
+    // Glowing Slash / Shockwave Ring FX (crisp ring + inner flash instead of flat blob)
     for (const fx of battle.slashFx) {
-      const a = fx.life / fx.maxLife;
-      ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = fx.color;
-      ctx.beginPath(); ctx.arc(fx.x, fx.y, fx.r * (1.15 - a * 0.3), 0, Math.PI * 2); ctx.fill();
+      const a = Math.max(0, fx.life / fx.maxLife);
+      const rad = fx.r * (1.28 - a * 0.42);
+      ctx.save();
+      ctx.globalAlpha = a * 0.35;
+      ctx.fillStyle = fx.color;
+      ctx.beginPath(); ctx.arc(fx.x, fx.y, rad, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = a;
+      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = Math.max(2, 7 * a);
+      ctx.shadowColor = fx.color;
+      ctx.shadowBlur = 18;
+      ctx.beginPath(); ctx.arc(fx.x, fx.y, rad, 0, Math.PI * 2); ctx.stroke();
       ctx.restore();
     }
 
-    // Projectiles (enemy projectiles obey STRICT FOG OF WAR!)
-    for (const pr of battle.projectiles) {
-      if (pr.from === "enemy" && Math.hypot(pr.x - hero.x, pr.y - hero.y) > vis) continue;
-      ctx.fillStyle = pr.color;
-      ctx.beginPath(); ctx.arc(pr.x, pr.y, pr.radius, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
+    // Impact Sparks & Particles
+    for (const pt of battle.particles) {
+      const a = Math.max(0, pt.life / pt.maxLife);
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.fillStyle = pt.color;
+      ctx.shadowColor = pt.color;
+      ctx.shadowBlur = 8;
+      ctx.beginPath(); ctx.arc(pt.x, pt.y, pt.r * a + 0.6, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
     }
 
-    // Damage popups
+    // Projectiles with glowing motion trails (enemy projectiles obey STRICT FOG OF WAR!)
+    for (const pr of battle.projectiles) {
+      if (pr.from === "enemy" && Math.hypot(pr.x - hero.x, pr.y - hero.y) > vis) continue;
+      ctx.save();
+      ctx.strokeStyle = pr.color;
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = pr.radius * 1.1;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(pr.x, pr.y);
+      ctx.lineTo(pr.x - pr.vx * 0.055, pr.y - pr.vy * 0.055);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.shadowColor = pr.color;
+      ctx.shadowBlur = 14;
+      ctx.fillStyle = pr.color;
+      ctx.beginPath(); ctx.arc(pr.x, pr.y, pr.radius, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#fff";
+      ctx.beginPath(); ctx.arc(pr.x, pr.y, pr.radius * 0.48, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+
+    // Damage popups with crisp pop-in bounce
     for (const pp of battle.popups) {
+      const age = 1 - Math.max(0, pp.life / 0.75);
+      const popScale = age < 0.16 ? (0.75 + age * 2.8) : 1.0;
       ctx.save();
       ctx.globalAlpha = Math.max(0, pp.life / 0.75);
+      ctx.translate(pp.x, pp.y);
+      ctx.scale(popScale, popScale);
       ctx.font = `900 ${pp.size}px "Segoe UI", Tahoma, sans-serif`;
       ctx.textAlign = "center";
-      ctx.strokeStyle = "#000"; ctx.lineWidth = 4; ctx.strokeText(pp.text, pp.x, pp.y);
-      ctx.fillStyle = pp.color; ctx.fillText(pp.text, pp.x, pp.y);
+      ctx.strokeStyle = "rgba(0,0,0,0.9)"; ctx.lineWidth = 4.5; ctx.strokeText(pp.text, 0, 0);
+      ctx.fillStyle = pp.color; ctx.fillText(pp.text, 0, 0);
       ctx.restore();
     }
     ctx.restore();
+
+    // Screen-space atmospheric motes (soft sunlit dust / petals / frost)
+    ctx.save();
+    const moteColor = battle.weather?.id === "blossom" ? "#fbcfe8" : battle.weather?.id === "frost" ? "#e0f2fe" : battle.isNight ? "#fef08a" : "#ffffff";
+    for (const m of battle.motes) {
+      ctx.globalAlpha = m.a * (battle.isNight ? 0.6 : 0.45);
+      ctx.fillStyle = moteColor;
+      ctx.beginPath(); ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+
+    // Dynamic spotlight veil at night & soft atmospheric vignette around screen edges
+    const hx = hero.x - camX;
+    const hy = hero.y - camY - 24;
+    if (battle.isNight) {
+      const ng = ctx.createRadialGradient(hx, hy, vis * 0.25, hx, hy, vis * 1.15);
+      ng.addColorStop(0, "rgba(4,8,22,0)");
+      ng.addColorStop(0.68, "rgba(4,8,22,0.34)");
+      ng.addColorStop(1, "rgba(2,5,16,0.72)");
+      ctx.fillStyle = ng;
+      ctx.fillRect(0, 0, ARENA_W, ARENA_H);
+    } else {
+      const vg = ctx.createRadialGradient(ARENA_W / 2, ARENA_H / 2, ARENA_W * 0.32, ARENA_W / 2, ARENA_H / 2, ARENA_W * 0.72);
+      vg.addColorStop(0, "rgba(0,0,0,0)");
+      vg.addColorStop(1, "rgba(0,0,0,0.28)");
+      ctx.fillStyle = vg;
+      ctx.fillRect(0, 0, ARENA_W, ARENA_H);
+    }
 
     // Update HTML/DOM HUD bars & cooldown masks
     root.querySelector("#hud-hp-fill").style.width = `${Math.round((hero.hp / Math.max(1, hero.maxHp)) * 100)}%`;

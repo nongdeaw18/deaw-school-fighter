@@ -271,11 +271,11 @@ const maxPort = explicitPort ? port : port + 10;
 server.on("error", (err) => {
   if (err.code === "EADDRINUSE" && port < maxPort) {
     port += 1;
-    server.listen(port, "127.0.0.1");
+    server.listen(port, "0.0.0.0");
     return;
   }
   console.error(err);
   process.exit(1);
 });
 
-server.listen(port, "127.0.0.1", () => console.log("http://127.0.0.1:" + port));
+server.listen(port, "0.0.0.0", () => console.log("http://127.0.0.1:" + port));

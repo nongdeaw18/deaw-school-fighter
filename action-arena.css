@@ -283,7 +283,9 @@ html, body {
 .aa-gear-row {
   display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 8px;
   padding: 6px 8px; border-radius: 10px; margin-bottom: 5px;
-  background: rgba(2, 6, 23, 0.76); border: 1.5px solid #334155;
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.88), rgba(2, 6, 23, 0.86));
+  border: 1.5px solid #334155;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
 }
 .aa-gear-row.equipped { border-color: #facc15; background: rgba(120, 53, 15, 0.34); }
 .aa-gear-row img { width: 42px; height: 42px; object-fit: contain; }
@@ -405,8 +407,9 @@ html, body {
   width: 100%; height: 100%; object-fit: contain; pointer-events: none;
   filter: drop-shadow(0 5px 10px rgba(0,0,0,0.72));
 }
-.aa-ctrl-btn:active { transform: scale(0.92); }
-.aa-ctrl-btn.cooling img { filter: grayscale(0.75) brightness(0.65); }
+.aa-ctrl-btn:hover { filter: brightness(1.08); }
+.aa-ctrl-btn:active { transform: scale(0.9); }
+.aa-ctrl-btn.cooling img { filter: grayscale(0.78) brightness(0.62); }
 .aa-cd-mask {
   position: absolute; inset: 0; border-radius: 999px;
   background: rgba(2, 6, 23, 0.58);
