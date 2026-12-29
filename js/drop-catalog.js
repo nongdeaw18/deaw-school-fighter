@@ -50,6 +50,57 @@ export const ELITE_AFFIXES = [
 ];
 
 /**
+ * Diablo 2–style Gear Affix Pool (rolled onto dropped/bought gear instances!).
+ */
+export const AFFIX_POOL = [
+  { id: "atkPct", label: "ATK", min: 4, max: 14, unit: "%" },
+  { id: "crit", label: "CRIT", min: 2, max: 8, unit: "%" },
+  { id: "lifesteal", label: "ดูดเลือด", min: 2, max: 6, unit: "%" },
+  { id: "hpFlat", label: "HP", min: 20, max: 75, unit: "" },
+  { id: "defFlat", label: "DEF", min: 1, max: 4, unit: "" },
+  { id: "spRegen", label: "ฟื้น SP", min: 1, max: 4, unit: "/วิ" },
+  { id: "speed", label: "ความเร็ว", min: 8, max: 26, unit: "" },
+  { id: "expPct", label: "EXP", min: 6, max: 18, unit: "%" },
+];
+
+export function rollAffixes(tier = 1) {
+  const count = tier >= 4 ? 3 : tier === 3 ? 2 : tier === 2 ? 1 : (Math.random() < 0.35 ? 1 : 0);
+  if (count <= 0) return [];
+  const scale = [0.6, 0.7, 0.9, 1.15, 1.45][Math.min(4, Math.max(1, tier))] || 1;
+  const pool = [...AFFIX_POOL];
+  const out = [];
+  for (let i = 0; i < count && pool.length; i++) {
+    const idx = Math.floor(Math.random() * pool.length);
+    const def = pool.splice(idx, 1)[0];
+    const val = Math.max(1, Math.round((def.min + Math.random() * (def.max - def.min)) * scale));
+    out.push({ id: def.id, val });
+  }
+  return out;
+}
+
+export function formatAffix(a) {
+  const def = AFFIX_POOL.find((x) => x.id === a?.id);
+  if (!def) return "";
+  return `${def.label} +${a.val}${def.unit}`;
+}
+
+export function createGearInstance(baseId, withAffixes = true) {
+  const g = getGearById(baseId);
+  if (!g) return null;
+  return {
+    uid: "g_" + Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-3),
+    id: g.id,
+    lv: 0,
+    affixes: withAffixes && g.slot !== "pet" ? rollAffixes(g.tier) : [],
+  };
+}
+
+export function getSalvageValue(baseItem, lv = 0) {
+  if (!baseItem) return 20;
+  return Math.round(baseItem.price * (0.42 + lv * 0.14));
+}
+
+/**
  * Hero Classes (1 hero per run).
  * Tank: highest HP/DEF, shortest vision & range
  * Fighter: highest melee burst/ATK, thin armor (low DEF), mid vision

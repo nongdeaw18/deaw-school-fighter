@@ -13,6 +13,9 @@ import {
   getExpForNextLevel,
   ENEMY_VARIANTS,
   ELITE_AFFIXES,
+  formatAffix,
+  createGearInstance,
+  getSalvageValue,
   HERO_CLASSES,
   GUARDIAN_LIST,
   ELEMENTS,
@@ -37,10 +40,12 @@ const GAME_VER = "Action Wave v1.0";
 
 const ARENA_W = 1280;
 const ARENA_H = 720;
-const WALK_TOP = 248;
-const WALK_BOTTOM = 682;
-const WALK_LEFT = 48;
-const WALK_RIGHT = 1232;
+const WORLD_W = 2800;
+const WORLD_H = 1600;
+const WALK_TOP = 160;
+const WALK_BOTTOM = 1520;
+const WALK_LEFT = 80;
+const WALK_RIGHT = 2720;
 
 const STAGE_BGS = [
   "./assets/stages/001.jpeg",
@@ -115,12 +120,38 @@ function defaultProfile() {
   };
 }
 
+function ensureBagMigrated(p) {
+  if (!Array.isArray(p.gearBag)) {
+    p.gearBag = [];
+    for (const [id, lv] of Object.entries(p.ownedGear || {})) {
+      const inst = createGearInstance(id, false);
+      if (inst) { inst.lv = Number(lv || 0); p.gearBag.push(inst); }
+    }
+  }
+  p.equipped ??= {};
+  for (const slot of ["weapon", "armor", "boots", "pet"]) {
+    const val = p.equipped[slot];
+    if (!val) continue;
+    if (!p.gearBag.some((x) => x.uid === val)) {
+      const byId = p.gearBag.find((x) => x.id === val);
+      if (byId) p.equipped[slot] = byId.uid;
+    }
+  }
+  return p;
+}
+
+function getEquippedInst(slot) {
+  const uid = profile.equipped?.[slot];
+  if (!uid) return null;
+  return (profile.gearBag || []).find((x) => x.uid === uid) || null;
+}
+
 function loadProfile() {
   try {
     const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
     if (raw && typeof raw === "object") {
       const base = defaultProfile();
-      return {
+      return ensureBagMigrated({
         ...base,
         ...raw,
         ownedGear: { ...base.ownedGear, ...(raw.ownedGear || {}) },
@@ -130,10 +161,10 @@ function loadProfile() {
         bestWave: { ...base.bestWave, ...(raw.bestWave || {}) },
         bestScore: { ...base.bestScore, ...(raw.bestScore || {}) },
         wins: { ...base.wins, ...(raw.wins || {}) },
-      };
+      });
     }
   } catch {}
-  return defaultProfile();
+  return ensureBagMigrated(defaultProfile());
 }
 
 function saveProfile() {
@@ -181,14 +212,18 @@ function recordLb(mode, score, wave) {
 
 function computeHeroStats() {
   const cls = getClassById(profile.heroClass);
-  const w = getGearById(profile.equipped.weapon);
-  const a = getGearById(profile.equipped.armor);
-  const b = getGearById(profile.equipped.boots);
-  const p = getGearById(profile.equipped.pet);
+  const wInst = getEquippedInst("weapon");
+  const aInst = getEquippedInst("armor");
+  const bInst = getEquippedInst("boots");
+  const pInst = getEquippedInst("pet");
+  const w = wInst ? getGearById(wInst.id) : null;
+  const a = aInst ? getGearById(aInst.id) : null;
+  const b = bInst ? getGearById(bInst.id) : null;
+  const p = pInst ? getGearById(pInst.id) : null;
 
-  const wLv = w ? (profile.ownedGear[w.id] || 0) : 0;
-  const aLv = a ? (profile.ownedGear[a.id] || 0) : 0;
-  const bLv = b ? (profile.ownedGear[b.id] || 0) : 0;
+  const wLv = wInst?.lv || 0;
+  const aLv = aInst?.lv || 0;
+  const bLv = bInst?.lv || 0;
 
   const wMult = getUpgradeMult(wLv);
   const aMult = getUpgradeMult(aLv);
@@ -203,6 +238,24 @@ function computeHeroStats() {
   let crit = cls.critChance + (w?.crit || 0) + (a?.crit || 0) + (b?.crit || 0);
   let atkRange = cls.atkRange + (w?.range || 0);
   let hpRegen = b?.hpRegen || 0;
+  let spRegen = 3.8;
+  let lifesteal = 0;
+  let expMult = 1.0;
+  let atkPct = 0;
+
+  for (const inst of [wInst, aInst, bInst]) {
+    for (const af of inst?.affixes || []) {
+      if (af.id === "atkPct") atkPct += af.val / 100;
+      if (af.id === "crit") crit += af.val / 100;
+      if (af.id === "lifesteal") lifesteal += af.val / 100;
+      if (af.id === "hpFlat") hp += af.val;
+      if (af.id === "defFlat") def += af.val;
+      if (af.id === "spRegen") spRegen += af.val;
+      if (af.id === "speed") speed += af.val;
+      if (af.id === "expPct") expMult += af.val / 100;
+    }
+  }
+  atk = Math.round(atk * (1 + atkPct));
 
   // Set bonus if weapon + armor + boots share same line!
   const setLine = w && a && b && w.line === a.line && a.line === b.line ? w.line : "";
@@ -221,6 +274,9 @@ function computeHeroStats() {
     atkRange,
     visionRadius: cls.visionRadius,
     hpRegen,
+    spRegen,
+    lifesteal: Math.min(0.35, lifesteal),
+    expMult,
     atkLine: w?.line || "normal",
     defLine: a?.line || "normal",
     atkElement: profile.weaponStone || "",
@@ -422,14 +478,12 @@ function showToast(msg) {
 }
 
 function canAnyUpgrade() {
-  return Object.keys(profile.equipped || {}).some((slot) => {
-    if (slot === "pet") return false;
-    const id = profile.equipped[slot];
-    const g = getGearById(id);
-    if (!g) return false;
-    const lv = profile.ownedGear[id] || 0;
-    if (lv >= MAX_UPGRADE) return false;
-    return profile.tickets > 0 || profile.coins >= getUpgradeCost(g, lv);
+  return ["weapon", "armor", "boots"].some((slot) => {
+    const inst = getEquippedInst(slot);
+    if (!inst) return false;
+    const g = getGearById(inst.id);
+    if (!g || inst.lv >= MAX_UPGRADE) return false;
+    return profile.tickets > 0 || profile.coins >= getUpgradeCost(g, inst.lv);
   });
 }
 
@@ -607,9 +661,10 @@ function renderPrepHub() {
   const showDot = unreadDrop || canAnyUpgrade();
 
   const slotIcon = (slot) => {
-    const g = getGearById(profile.equipped[slot]);
+    const inst = getEquippedInst(slot);
+    const g = inst ? getGearById(inst.id) : null;
     if (!g) return `<div class="aa-mini-slot" data-jump-slot="${slot}"><span style="font-size:16px;opacity:.45;">${slot === "weapon" ? "⚔️" : slot === "armor" ? "🛡️" : slot === "boots" ? "👟" : "🐾"}</span></div>`;
-    const lv = slot === "pet" ? 0 : (profile.ownedGear[g.id] || 0);
+    const lv = slot === "pet" ? 0 : (inst?.lv || 0);
     const tc = TIER_COLORS[g.tier] || TIER_COLORS[1];
     return `<div class="aa-mini-slot" style="border-color:${tc.border};" data-jump-slot="${slot}" title="${esc(g.name)}">
       <img src="${esc(g.img)}" alt="">
@@ -643,11 +698,11 @@ function renderPrepHub() {
     `;
   } else if (prepTab === "gear") {
     unreadDrop = false;
-    const ownedList = Object.keys(profile.ownedGear)
-      .map((id) => getGearById(id))
-      .filter((g) => g && (gearSub === "all" || g.slot === gearSub))
-      .filter((g) => g.slot !== "weapon" || !g.cls || g.cls === profile.heroClass)
-      .sort((a, b) => (b.tier - a.tier) || a.line.localeCompare(b.line));
+    const ownedList = (profile.gearBag || [])
+      .map((inst) => ({ inst, g: getGearById(inst.id) }))
+      .filter(({ g }) => g && (gearSub === "all" || g.slot === gearSub))
+      .filter(({ g }) => g.slot !== "weapon" || !g.cls || g.cls === profile.heroClass)
+      .sort((a, b) => (b.g.tier - a.g.tier) || (b.inst.lv - a.inst.lv) || a.g.line.localeCompare(b.g.line));
 
     bodyHtml = `
       <div class="aa-subtabs">
@@ -675,14 +730,15 @@ function renderPrepHub() {
           </div>
         </div>
       </div>
-      ${ownedList.length ? ownedList.map((g) => {
-        const lv = profile.ownedGear[g.id] || 0;
+      ${ownedList.length ? ownedList.map(({ inst, g }) => {
+        const lv = inst.lv || 0;
         const tc = TIER_COLORS[g.tier] || TIER_COLORS[1];
         const ln = LINES[g.line] || LINES.normal;
-        const isEq = profile.equipped[g.slot] === g.id;
+        const isEq = profile.equipped[g.slot] === inst.uid;
         const cost = getUpgradeCost(g, lv);
         const rate = UPGRADE_RATES[lv] ?? 0;
-        const canUp = g.slot !== "pet" && lv < MAX_UPGRADE && (profile.tickets > 0 || profile.coins >= cost);
+        const sellVal = getSalvageValue(g, lv);
+        const affixTxt = (inst.affixes || []).map(formatAffix).filter(Boolean).join(" · ");
         const statTxt = [
           g.atk ? `ATK+${Math.round(g.atk * getUpgradeMult(lv))}` : "",
           g.hp ? `HP+${Math.round(g.hp * getUpgradeMult(lv))}` : "",
@@ -700,13 +756,15 @@ function renderPrepHub() {
               <span style="font-size:10px;color:${ln.color};">[${ln.icon}${ln.name}]</span>
             </div>
             <div style="font-size:10.5px;color:#cbd5e1;">${statTxt}</div>
+            ${affixTxt ? `<div style="font-size:10px;color:#7dd3fc;font-weight:800;">✦ ${esc(affixTxt)}</div>` : ""}
           </div>
-          <div style="display:flex;gap:4px;align-items:center;">
+          <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;justify-content:flex-end;">
             ${g.slot !== "pet" && lv < MAX_UPGRADE ? `
-              <button type="button" class="aa-act-btn amber" data-up-gear="${g.id}" data-use-ticket="0" ${profile.coins >= cost ? "" : "disabled"}>ตีบวก ${cost} (${rate}%)</button>
-              ${profile.tickets > 0 ? `<button type="button" class="aa-act-btn purple" data-up-gear="${g.id}" data-use-ticket="1" title="ใช้ตั๋วตีบวกฟรี 1 ใบ">🎟️ (${rate}%)</button>` : ""}
+              <button type="button" class="aa-act-btn amber" data-up-uid="${inst.uid}" data-use-ticket="0" ${profile.coins >= cost ? "" : "disabled"}>ตีบวก ${cost} (${rate}%)</button>
+              ${profile.tickets > 0 ? `<button type="button" class="aa-act-btn purple" data-up-uid="${inst.uid}" data-use-ticket="1" title="ใช้ตั๋วตีบวกฟรี 1 ใบ">🎟️ (${rate}%)</button>` : ""}
             ` : ""}
-            <button type="button" class="aa-act-btn ${isEq ? "" : "green"}" data-eq-gear="${g.id}" ${isEq ? "disabled" : ""}>${isEq ? "ใส่อยู่" : "สวมใส่"}</button>
+            <button type="button" class="aa-act-btn ${isEq ? "" : "green"}" data-eq-uid="${inst.uid}" ${isEq ? "disabled" : ""}>${isEq ? "ใส่อยู่" : "สวมใส่"}</button>
+            ${!isEq ? `<button type="button" class="aa-act-btn" style="background:#7f1d1d;border-color:#fca5a5;" data-sell-uid="${inst.uid}" title="ขายย่อยเป็นเหรียญ">ขาย ${sellVal}💰</button>` : ""}
           </div>
         </div>`;
       }).join("") : `<div style="text-align:center;color:#94a3b8;padding:18px;font-size:12px;">ยังไม่มีอุปกรณ์ในหมวดนี้ — ซื้อได้ที่แท็บ 🏪 สหกรณ์ หรือฟาร์มจากเวฟ!</div>`}
@@ -863,10 +921,14 @@ function renderPrepHub() {
     b.onclick = () => {
       const next = b.dataset.pickCls;
       profile.heroClass = next;
-      const curW = getGearById(profile.equipped.weapon);
+      const curInst = getEquippedInst("weapon");
+      const curW = curInst ? getGearById(curInst.id) : null;
       if (!curW || (curW.cls && curW.cls !== next)) {
-        const own = Object.keys(profile.ownedGear).map(getGearById).find((g) => g && g.slot === "weapon" && g.cls === next);
-        if (own) profile.equipped.weapon = own.id;
+        const own = (profile.gearBag || []).find((x) => {
+          const g = getGearById(x.id);
+          return g && g.slot === "weapon" && g.cls === next;
+        });
+        if (own) profile.equipped.weapon = own.uid;
       }
       saveProfile();
       renderPrepHub();
@@ -881,20 +943,38 @@ function renderPrepHub() {
   root.querySelectorAll("[data-astone]").forEach((b) => {
     b.onclick = () => { profile.armorStone = b.dataset.astone; saveProfile(); renderPrepHub(); };
   });
-  root.querySelectorAll("[data-eq-gear]").forEach((b) => {
+  root.querySelectorAll("[data-eq-uid]").forEach((b) => {
     b.onclick = () => {
-      const g = getGearById(b.dataset.eqGear);
-      if (!g) return;
-      profile.equipped[g.slot] = g.id;
+      const inst = (profile.gearBag || []).find((x) => x.uid === b.dataset.eqUid);
+      const g = inst ? getGearById(inst.id) : null;
+      if (!inst || !g) return;
+      profile.equipped[g.slot] = inst.uid;
       saveProfile();
       renderPrepHub();
     };
   });
-  root.querySelectorAll("[data-up-gear]").forEach((b) => {
+  root.querySelectorAll("[data-sell-uid]").forEach((b) => {
     b.onclick = () => {
-      const g = getGearById(b.dataset.upGear);
-      if (!g || g.slot === "pet") return;
-      const lv = profile.ownedGear[g.id] || 0;
+      const uid = b.dataset.sellUid;
+      if (Object.values(profile.equipped).includes(uid)) return;
+      const idx = (profile.gearBag || []).findIndex((x) => x.uid === uid);
+      if (idx < 0) return;
+      const inst = profile.gearBag[idx];
+      const g = getGearById(inst.id);
+      const val = getSalvageValue(g, inst.lv);
+      profile.gearBag.splice(idx, 1);
+      profile.coins += val;
+      saveProfile();
+      showToast(`💰 ขาย ${g?.name || "อุปกรณ์"} ได้ +${val} เหรียญ`);
+      renderPrepHub();
+    };
+  });
+  root.querySelectorAll("[data-up-uid]").forEach((b) => {
+    b.onclick = () => {
+      const inst = (profile.gearBag || []).find((x) => x.uid === b.dataset.upUid);
+      const g = inst ? getGearById(inst.id) : null;
+      if (!inst || !g || g.slot === "pet") return;
+      const lv = inst.lv || 0;
       if (lv >= MAX_UPGRADE) return;
       const cost = getUpgradeCost(g, lv);
       const useTicket = b.dataset.useTicket === "1";
@@ -904,7 +984,7 @@ function renderPrepHub() {
       else profile.coins -= cost;
       const ok = Math.random() * 100 < UPGRADE_RATES[lv];
       if (ok) {
-        profile.ownedGear[g.id] = lv + 1;
+        inst.lv = lv + 1;
         showToast(`✅ ตีบวก ${g.name} สำเร็จ +${lv + 1}!`);
       } else {
         showToast(`⚠️ ตีบวกพลาด — ระดับ +${lv} คงเดิม`);
@@ -916,12 +996,16 @@ function renderPrepHub() {
   root.querySelectorAll("[data-buy-gear]").forEach((b) => {
     b.onclick = () => {
       const g = getGearById(b.dataset.buyGear);
-      if (!g || Object.hasOwn(profile.ownedGear, g.id) || profile.coins < g.price) return;
+      if (!g || profile.coins < g.price) return;
       profile.coins -= g.price;
-      profile.ownedGear[g.id] = 0;
-      profile.equipped[g.slot] = g.id; // Auto-equip immediately for maximum Plan B convenience!
+      const inst = createGearInstance(g.id, true);
+      if (inst) {
+        profile.gearBag.push(inst);
+        profile.equipped[g.slot] = inst.uid;
+      }
       saveProfile();
-      showToast(`🛍️ ซื้อและสวมใส่ ${g.name} แล้ว!`);
+      const af = inst?.affixes?.length ? ` (✦ ${inst.affixes.map(formatAffix).join(", ")})` : "";
+      showToast(`🛍️ ซื้อและสวมใส่ ${g.name}${af}!`);
       renderPrepHub();
     };
   });
@@ -1044,8 +1128,8 @@ function startArena(mode) {
   const ctx = canvas.getContext("2d");
 
   const hero = {
-    x: mode === "pvp" ? 260 : 320,
-    y: 470,
+    x: mode === "pvp" ? WORLD_W / 2 - 260 : WORLD_W / 2,
+    y: WORLD_H / 2,
     z: 0,
     vz: 0,
     vx: 0,
@@ -1062,6 +1146,9 @@ function startArena(mode) {
     atkRange: hStats.atkRange,
     visionRadius: hStats.visionRadius,
     hpRegen: hStats.hpRegen,
+    spRegen: hStats.spRegen || 3.8,
+    lifesteal: hStats.lifesteal || 0,
+    expMult: hStats.expMult || 1.0,
     atkLine: hStats.atkLine,
     defLine: hStats.defLine,
     atkElement: hStats.atkElement,
@@ -1131,7 +1218,7 @@ function startArena(mode) {
   if (mode === "coop") {
     const allyCls = HERO_CLASSES.find((c) => c.id !== hero.cls.id) || HERO_CLASSES[0];
     battle.ally = {
-      x: 240, y: 520, facing: 1, hp: Math.round(hero.maxHp * 0.85), maxHp: Math.round(hero.maxHp * 0.85),
+      x: hero.x - 90, y: hero.y + 40, facing: 1, hp: Math.round(hero.maxHp * 0.85), maxHp: Math.round(hero.maxHp * 0.85),
       atk: Math.round(hero.atk * 0.68), def: Math.round(hero.def * 0.75 + 2), speed: 205,
       atkRange: allyCls.atkRange, cls: allyCls, atkCd: 0.4, state: "idle", animT: 0, sheet: null,
     };
@@ -1231,7 +1318,7 @@ function startArena(mode) {
         range: oppCls.atkRange * 0.85,
         scale: 1.08,
         role: "boss",
-      }, 1, 1, 980, 470);
+      }, 1, 1, hero.x + 480, hero.y);
       opp.isPvp = true;
       showBanner(`🆚 PVP vs ${oppCls.name} (${LINES[oppLine].name})`, true);
       if (wavePill) { wavePill.textContent = `🆚 PVP 1 vs 1`; wavePill.classList.add("boss"); }
@@ -1243,11 +1330,10 @@ function startArena(mode) {
       const bLvl = profile.bossLevel;
       const bosses = ENEMY_ROSTER.filter((e) => e.role === "boss");
       const pickBoss = bosses[(bLvl - 1) % bosses.length];
-      spawnEnemy(pickBoss, 1 + (bLvl - 1) * 0.45, 1 + (bLvl - 1) * 0.25, 1020, 465);
-      // 2 escort mobs
+      spawnEnemy(pickBoss, 1 + (bLvl - 1) * 0.45, 1 + (bLvl - 1) * 0.25, hero.x + 420, hero.y, "boss");
       const escPool = ENEMY_ROSTER.filter((e) => e.role === "mob");
       for (let i = 0; i < 2; i++) {
-        spawnEnemy(escPool[Math.floor(Math.random() * escPool.length)], 1 + (bLvl - 1) * 0.25, 1 + (bLvl - 1) * 0.15, 960 + i * 80, 350 + i * 220);
+        spawnEnemy(escPool[Math.floor(Math.random() * escPool.length)], 1 + (bLvl - 1) * 0.25, 1 + (bLvl - 1) * 0.15, hero.x + 340 + i * 70, hero.y - 110 + i * 220);
       }
       showBanner(`👑 ล่าบอส Lv.${bLvl} · ${pickBoss.name}`, true);
       if (wavePill) { wavePill.textContent = `👑 ล่าบอส Lv.${bLvl}`; wavePill.classList.add("boss"); }
@@ -1310,6 +1396,9 @@ function startArena(mode) {
     const mu = computeMatchup(srcEl, srcLine, e.element, e.line);
     const dmg = Math.max(4, Math.round((rawDmg * mu.mult - e.def) * (isCrit ? 1.55 : 1)));
     e.hp -= dmg;
+    if (hero.lifesteal > 0 && hero.hp > 0) {
+      hero.hp = Math.min(hero.maxHp, hero.hp + Math.max(1, Math.round(dmg * hero.lifesteal)));
+    }
     e.x = Math.max(WALK_LEFT, Math.min(WALK_RIGHT, e.x + knockX));
     e.y = Math.max(WALK_TOP, Math.min(WALK_BOTTOM, e.y + knockY));
     e.state = "hurt";
@@ -1355,7 +1444,7 @@ function startArena(mode) {
     const vExp = e.variant?.expMult || 1.0;
     const baseCoin = e.role === "boss" ? 160 : e.role === "miniboss" ? 65 : 22;
     const coins = Math.round(baseCoin * mult * vCoin);
-    const expGain = Math.round((e.role === "boss" ? 120 : e.role === "miniboss" ? 55 : 22) * mult * vExp);
+    const expGain = Math.round((e.role === "boss" ? 120 : e.role === "miniboss" ? 55 : 22) * mult * vExp * (hero.expMult || 1));
     battle.score += Math.round((e.role === "boss" ? 280 : e.role === "miniboss" ? 120 : 40) * vCoin);
     // Diablo 2–style live EXP & Level Up!
     profile.exp = (profile.exp || 0) + expGain;
@@ -1585,12 +1674,10 @@ function startArena(mode) {
     profile.coins += battle.runCoins;
     profile.tickets += battle.runTickets;
     for (const g of battle.runDrops) {
-      if (!Object.hasOwn(profile.ownedGear, g.id)) {
-        profile.ownedGear[g.id] = 0;
+      const inst = createGearInstance(g.id, true);
+      if (inst) {
+        profile.gearBag.push(inst);
         unreadDrop = true;
-      } else {
-        // Duplicate converts to bonus coins so every drop feels rewarding!
-        profile.coins += Math.round(g.price * 0.45);
       }
     }
     recordLb(mode, battle.score, battle.wave);
@@ -1799,7 +1886,7 @@ function startArena(mode) {
       hero.atkBuffTimer = Math.max(0, hero.atkBuffTimer - dt);
       hero.defBuffTimer = Math.max(0, hero.defBuffTimer - dt);
       hero.stateTimer = Math.max(0, hero.stateTimer - dt);
-      hero.sp = Math.min(hero.maxSp, hero.sp + dt * 3.8);
+      hero.sp = Math.min(hero.maxSp, hero.sp + dt * (hero.spRegen || 3.8));
       if (hero.hpRegen > 0 && hero.hp > 0) hero.hp = Math.min(hero.maxHp, hero.hp + hero.hpRegen * dt);
       if (hero.isCharging) hero.chargeHold = Math.min(1.0, hero.chargeHold + dt);
 
@@ -2012,9 +2099,10 @@ function startArena(mode) {
             ? ENEMY_ROSTER.filter((e) => e.role === "mob" && e.line === "normal")
             : ENEMY_ROSTER.filter((e) => e.role === "mob");
           const tpl = pool[Math.floor(Math.random() * pool.length)];
-          const side = Math.random() < 0.7 ? 1 : -1;
-          const sx = side > 0 ? WALK_RIGHT + 40 + Math.random() * 120 : WALK_LEFT - 40 - Math.random() * 100;
-          const sy = WALK_TOP + 30 + Math.random() * (WALK_BOTTOM - WALK_TOP - 60);
+          const ang = Math.random() * Math.PI * 2;
+          const dist = Math.max(hero.visionRadius + 90, 420) + Math.random() * 140;
+          const sx = Math.max(WALK_LEFT + 20, Math.min(WALK_RIGHT - 20, hero.x + Math.cos(ang) * dist));
+          const sy = Math.max(WALK_TOP + 20, Math.min(WALK_BOTTOM - 20, hero.y + Math.sin(ang) * dist * 0.72));
           const vr = Math.random();
           const vKey = battle.dangerTier >= 2 && vr > 0.88 ? "elite" : vr > 0.7 ? "champion" : "normal";
           spawnEnemy(tpl, hpScale, atkScale, sx, sy, vKey);
@@ -2025,21 +2113,49 @@ function startArena(mode) {
           const bPool = ENEMY_ROSTER.filter((e) => e.role === "boss" || e.role === "miniboss");
           const bTpl = bPool[Math.floor(Math.random() * bPool.length)];
           const bHp = (1 + battle.dangerTier * 0.16) * (mode === "coop" ? 1.25 : 1.0);
-          spawnEnemy(bTpl, bHp, 1 + battle.dangerTier * 0.09, WALK_RIGHT + 80, 470, "boss");
+          const bx = Math.max(WALK_LEFT + 40, Math.min(WALK_RIGHT - 40, hero.x + (hero.facing >= 0 ? 480 : -480)));
+          spawnEnemy(bTpl, bHp, 1 + battle.dangerTier * 0.09, bx, hero.y, "boss");
           applyEnv(true);
           showBanner(`👑 ${bTpl.name} บุกเข้ามาแล้ว!`, true);
         }
       }
     }
 
-    /* ---- Render 2.5D World on Canvas (strictly NO UI windows/buttons here!) ---- */
+    /* ---- Render 2.5D World on Canvas with HERO-CENTERED CAMERA ---- */
     const vis = getHeroVision();
+    const camX = Math.max(0, Math.min(WORLD_W - ARENA_W, hero.x - ARENA_W / 2));
+    const camY = Math.max(0, Math.min(WORLD_H - ARENA_H, hero.y - ARENA_H / 2));
     ctx.clearRect(0, 0, ARENA_W, ARENA_H);
     ctx.save();
     if (battle.shake > 0) {
       ctx.translate((Math.random() - 0.5) * battle.shake, (Math.random() - 0.5) * battle.shake);
       battle.shake = Math.max(0, battle.shake - dt * 28);
     }
+    ctx.translate(-camX, -camY);
+
+    // Draw mirrored seamless scrolling stage background anchored to world space!
+    const bgSrc = root.querySelector("#aa-arena-bg")?.getAttribute("src") || STAGE_BGS[0];
+    const bgImg = loadSimpleImg(bgSrc);
+    if (bgImg?.complete && bgImg.naturalWidth > 0) {
+      const tw = ARENA_W, th = ARENA_H;
+      const c0 = Math.floor(camX / tw);
+      const r0 = Math.floor(camY / th);
+      for (let rr = r0; rr <= r0 + 1; rr++) {
+        for (let cc = c0; cc <= c0 + 1; cc++) {
+          ctx.save();
+          const fx = Math.abs(cc) % 2 === 1;
+          const fy = Math.abs(rr) % 2 === 1;
+          ctx.translate(cc * tw + (fx ? tw : 0), rr * th + (fy ? th : 0));
+          ctx.scale(fx ? -1 : 1, fy ? -1 : 1);
+          ctx.drawImage(bgImg, 0, 0, tw, th);
+          ctx.restore();
+        }
+      }
+    }
+    // Subtle arena edge border
+    ctx.strokeStyle = "rgba(250,204,21,0.35)";
+    ctx.lineWidth = 6;
+    ctx.strokeRect(WALK_LEFT - 16, WALK_TOP - 16, WALK_RIGHT - WALK_LEFT + 32, WALK_BOTTOM - WALK_TOP + 32);
 
     // Telegraphs — STRICT FOG: circle checks center dist, line checks owner dist!
     for (const tg of battle.telegraphs) {
