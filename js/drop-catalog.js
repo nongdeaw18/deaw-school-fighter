@@ -26,6 +26,30 @@ export function getUpgradeMult(lv) {
 }
 
 /**
+ * Diablo 2–style Endless Leveling Curve.
+ */
+export function getExpForNextLevel(level) {
+  const lv = Math.max(1, Number(level || 1));
+  return Math.round(70 + (lv - 1) * 45 + Math.pow(lv - 1, 1.45) * 14);
+}
+
+/**
+ * Diablo 2–style Enemy Variants (tint, scale, aura, stat & reward multipliers).
+ */
+export const ENEMY_VARIANTS = {
+  normal: { id: "normal", label: "", filter: "none", scaleMult: 1.0, hpMult: 1.0, atkMult: 1.0, expMult: 1.0, coinMult: 1.0, aura: "" },
+  champion: { id: "champion", label: "แชมเปี้ยน", filter: "hue-rotate(190deg) saturate(1.45) brightness(1.08)", scaleMult: 1.12, hpMult: 1.85, atkMult: 1.25, expMult: 2.2, coinMult: 2.0, aura: "#38bdf8" },
+  elite: { id: "elite", label: "อีลิท", filter: "hue-rotate(38deg) saturate(1.9) brightness(1.12)", scaleMult: 1.22, hpMult: 2.75, atkMult: 1.45, expMult: 3.5, coinMult: 3.2, aura: "#facc15" },
+  boss: { id: "boss", label: "บอส", filter: "saturate(1.3) contrast(1.08)", scaleMult: 1.0, hpMult: 1.0, atkMult: 1.0, expMult: 5.0, coinMult: 1.0, aura: "#ef4444" },
+};
+
+export const ELITE_AFFIXES = [
+  { id: "haste", name: "วิ่งไว", spdMult: 1.28, atkMult: 1.0, defBonus: 0 },
+  { id: "frenzy", name: "คลั่ง", spdMult: 1.08, atkMult: 1.25, defBonus: 0 },
+  { id: "iron", name: "เกราะเหล็ก", spdMult: 0.94, atkMult: 1.05, defBonus: 5 },
+];
+
+/**
  * Hero Classes (1 hero per run).
  * Tank: highest HP/DEF, shortest vision & range
  * Fighter: highest melee burst/ATK, thin armor (low DEF), mid vision

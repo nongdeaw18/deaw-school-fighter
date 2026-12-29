@@ -10,6 +10,9 @@ import {
   UPGRADE_RATES,
   getUpgradeCost,
   getUpgradeMult,
+  getExpForNextLevel,
+  ENEMY_VARIANTS,
+  ELITE_AFFIXES,
   HERO_CLASSES,
   GUARDIAN_LIST,
   ELEMENTS,
@@ -24,7 +27,7 @@ import {
   getClassById,
   getGuardianById,
   rollDrop,
-} from "./drop-catalog.js?v=1";
+} from "./drop-catalog.js?v=2";
 import { getTitleForLevel } from "./titles.js";
 import * as store from "./store.js?v=20261229c";
 
@@ -79,6 +82,8 @@ function defaultProfile() {
     name: "",
     pass: "",
     avatar: "",
+    level: 1,
+    exp: 0,
     coins: 260,
     tickets: 1,
     heroClass: "fighter",
@@ -189,10 +194,11 @@ function computeHeroStats() {
   const aMult = getUpgradeMult(aLv);
   const bMult = getUpgradeMult(bLv);
 
-  let hp = cls.hp + Math.round((a?.hp || 0) * aMult);
-  let sp = cls.sp + Math.round((w?.sp || 0) * wMult) + Math.round((a?.sp || 0) * aMult) + Math.round((b?.sp || 0) * bMult);
-  let atk = cls.atk + Math.round((w?.atk || 0) * wMult);
-  let def = cls.def + Math.round((w?.def || 0) * wMult) + Math.round((a?.def || 0) * aMult) + Math.round((b?.def || 0) * bMult);
+  const lv = Math.max(1, Number(profile.level || 1));
+  let hp = cls.hp + (lv - 1) * 18 + Math.round((a?.hp || 0) * aMult);
+  let sp = cls.sp + (lv - 1) * 6 + Math.round((w?.sp || 0) * wMult) + Math.round((a?.sp || 0) * aMult) + Math.round((b?.sp || 0) * bMult);
+  let atk = cls.atk + (lv - 1) * 3 + Math.round((w?.atk || 0) * wMult);
+  let def = cls.def + Math.floor((lv - 1) * 0.6) + Math.round((w?.def || 0) * wMult) + Math.round((a?.def || 0) * aMult) + Math.round((b?.def || 0) * bMult);
   let speed = cls.speed + Math.round((b?.speed || 0) * bMult);
   let crit = cls.critChance + (w?.crit || 0) + (a?.crit || 0) + (b?.crit || 0);
   let atkRange = cls.atkRange + (w?.range || 0);
@@ -428,8 +434,7 @@ function canAnyUpgrade() {
 }
 
 function getHeroTitle() {
-  const best = Math.max(1, profile.bestWave.solo || 0, profile.bestWave.coop || 0, profile.bossLevel || 1);
-  return getTitleForLevel(best * 3);
+  return getTitleForLevel(Math.max(1, profile.level || 1));
 }
 
 function plusTagClass(lv) {
@@ -970,9 +975,10 @@ function startArena(mode) {
         <div class="aa-hud-tl">
           <img class="aa-hud-avatar" src="${esc(hStats.cls.portrait)}" alt="">
           <div class="aa-hud-bars">
-            <div class="aa-hud-name">${hStats.cls.icon} ${esc(profile.name)} ${LINES[hStats.atkLine].icon}${ELEMENTS[hStats.atkElement].icon}</div>
+            <div class="aa-hud-name">${hStats.cls.icon} Lv.<span id="hud-lv-txt">${profile.level || 1}</span> ${esc(profile.name)} ${LINES[hStats.atkLine].icon}${ELEMENTS[hStats.atkElement].icon}</div>
             <div class="aa-bar"><div class="aa-bar-fill aa-bar-hp" id="hud-hp-fill" style="width:100%"></div><div class="aa-bar-txt" id="hud-hp-txt">${hStats.maxHp}/${hStats.maxHp}</div></div>
             <div class="aa-bar"><div class="aa-bar-fill aa-bar-sp" id="hud-sp-fill" style="width:100%"></div><div class="aa-bar-txt" id="hud-sp-txt">${hStats.maxSp}/${hStats.maxSp}</div></div>
+            <div class="aa-bar" style="height:5px;"><div class="aa-bar-fill aa-bar-exp" id="hud-exp-fill" style="width:0%"></div></div>
           </div>
         </div>
 
@@ -1103,6 +1109,10 @@ function startArena(mode) {
     kills: 0,
     score: 0,
     waveClearDelay: 0,
+    spawnTimer: 0,
+    elapsed: 0,
+    nextBossKill: 32,
+    dangerTier: 1,
     bannerTimer: 0,
     keys: {},
     joyX: 0,
@@ -1157,22 +1167,26 @@ function startArena(mode) {
     if (badge) badge.textContent = `${battle.isNight ? "🌙 กลางคืน" : "☀️"} ${battle.weather.name}`;
   };
 
-  const spawnEnemy = (tpl, hpScale, atkScale, spawnX, spawnY) => {
+  const spawnEnemy = (tpl, hpScale, atkScale, spawnX, spawnY, variantKey = "normal") => {
+    const v = ENEMY_VARIANTS[variantKey] || ENEMY_VARIANTS.normal;
+    const affix = variantKey === "elite" ? ELITE_AFFIXES[Math.floor(Math.random() * ELITE_AFFIXES.length)] : null;
+    const displayName = affix ? `${v.label} · ${tpl.name} (${affix.name})` : v.label && tpl.role !== "boss" ? `${v.label} · ${tpl.name}` : tpl.name;
     const e = {
       id: tpl.id + "_" + Math.random().toString(36).slice(2, 7),
       tpl,
-      name: tpl.name,
+      name: displayName,
       x: spawnX,
       y: spawnY,
       z: 0,
       facing: -1,
-      hp: Math.round(tpl.hp * hpScale),
-      maxHp: Math.round(tpl.hp * hpScale),
-      atk: Math.round(tpl.atk * atkScale * (battle.isNight ? 1.2 : 1.0)),
-      def: tpl.def,
-      speed: tpl.speed,
+      hp: Math.round(tpl.hp * hpScale * v.hpMult),
+      maxHp: Math.round(tpl.hp * hpScale * v.hpMult),
+      atk: Math.round(tpl.atk * atkScale * v.atkMult * (affix?.atkMult || 1) * (battle.isNight ? 1.2 : 1.0)),
+      def: tpl.def + (affix?.defBonus || 0),
+      speed: tpl.speed * (affix?.spdMult || 1),
       range: tpl.range,
-      scale: tpl.scale || 1,
+      scale: (tpl.scale || 1) * v.scaleMult,
+      variant: v,
       line: tpl.line || "normal",
       element: tpl.element || "",
       archetype: tpl.archetype || "melee",
@@ -1332,10 +1346,32 @@ function startArena(mode) {
 
   const onEnemyKill = (e) => {
     battle.kills++;
+    if (mode === "solo" || mode === "coop") {
+      const wp = root.querySelector("#hud-wave-pill");
+      if (wp) wp.textContent = `♾️ LV.${battle.dangerTier} · สังหาร ${battle.kills}`;
+    }
     const mult = mode === "coop" ? 1.4 : mode === "boss" ? 1.6 : 1.0;
+    const vCoin = e.variant?.coinMult || 1.0;
+    const vExp = e.variant?.expMult || 1.0;
     const baseCoin = e.role === "boss" ? 160 : e.role === "miniboss" ? 65 : 22;
-    const coins = Math.round(baseCoin * mult);
-    battle.score += e.role === "boss" ? 280 : e.role === "miniboss" ? 120 : 40;
+    const coins = Math.round(baseCoin * mult * vCoin);
+    const expGain = Math.round((e.role === "boss" ? 120 : e.role === "miniboss" ? 55 : 22) * mult * vExp);
+    battle.score += Math.round((e.role === "boss" ? 280 : e.role === "miniboss" ? 120 : 40) * vCoin);
+    // Diablo 2–style live EXP & Level Up!
+    profile.exp = (profile.exp || 0) + expGain;
+    let need = getExpForNextLevel(profile.level || 1);
+    while (profile.exp >= need) {
+      profile.exp -= need;
+      profile.level = (profile.level || 1) + 1;
+      hero.maxHp += 18; hero.hp = hero.maxHp;
+      hero.maxSp += 6; hero.sp = hero.maxSp;
+      hero.atk += 3;
+      if (profile.level % 2 === 0) hero.def += 1;
+      battle.slashFx.push({ x: hero.x, y: hero.y - 34, r: 120, color: "#fde047", life: 0.45, maxLife: 0.45 });
+      showBanner(`⬆️ LEVEL UP! Lv.${profile.level}`, false);
+      saveProfile();
+      need = getExpForNextLevel(profile.level);
+    }
     battle.loots.push({ x: e.x, y: e.y, type: "coin", val: coins, life: 30 });
     if (Math.random() < (e.role === "boss" ? 1 : 0.25)) {
       battle.loots.push({ x: e.x + 18, y: e.y + 8, type: "hp", val: Math.round(hero.maxHp * 0.14), life: 30 });
@@ -1686,6 +1722,17 @@ function startArena(mode) {
     const sc = (u.scale || 1) * scaleExtra;
     const drawY = u.y - (u.z || 0);
 
+    // Champion / Elite / Boss ground aura ring
+    if (u !== hero && u.variant?.aura && u.hp > 0) {
+      ctx.save();
+      ctx.strokeStyle = u.variant.aura;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.ellipse(u.x, u.y + 4, 38 * sc, 14 * sc, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // Ground shadow
     ctx.fillStyle = "rgba(0,0,0,0.34)";
     ctx.beginPath();
@@ -1721,6 +1768,7 @@ function startArena(mode) {
 
     if (frame) {
       ctx.save();
+      if (u.variant?.filter && u.variant.filter !== "none") ctx.filter = u.variant.filter;
       ctx.translate(u.x, drawY);
       ctx.scale(u.facing >= 0 ? sc : -sc, sc);
       ctx.drawImage(frame, -s.w / 2, -s.h + 14);
@@ -1939,23 +1987,47 @@ function startArena(mode) {
         if (battle.popups[i].life <= 0) battle.popups.splice(i, 1);
       }
 
-      // Check Wave Clear (NON-STOP WAVE FLOW!)
-      const aliveCount = battle.enemies.filter((e) => e.hp > 0).length;
-      if (aliveCount === 0) {
-        if (mode === "boss" || mode === "pvp") {
-          finishBattle(true);
-        } else {
-          battle.waveClearDelay += dt;
-          if (battle.waveClearDelay > 0.75) {
-            battle.waveClearDelay = 0;
-            // Auto-magnet remaining drops + small passive breather
-            for (const l of battle.loots) collectLoot(l);
-            battle.loots = [];
-            hero.hp = Math.min(hero.maxHp, hero.hp + Math.round(hero.maxHp * 0.12));
-            hero.sp = Math.min(hero.maxSp, hero.sp + 20);
-            battle.score += 100 * battle.wave;
-            spawnWave(battle.wave + 1);
-          }
+      // Continuous Endless Streaming (NO pause between waves!)
+      if (mode === "boss" || mode === "pvp") {
+        if (battle.enemies.filter((e) => e.hp > 0).length === 0) finishBattle(true);
+      } else {
+        battle.elapsed += dt;
+        const newTier = 1 + Math.floor(battle.kills / 12);
+        if (newTier > battle.dangerTier) {
+          battle.dangerTier = newTier;
+          battle.wave = newTier;
+          const wavePill = root.querySelector("#hud-wave-pill");
+          if (wavePill) wavePill.textContent = `♾️ LV.${newTier} · สังหาร ${battle.kills}`;
+          if (newTier % 3 === 0) applyEnv(true);
+        }
+        const aliveCount = battle.enemies.filter((e) => e.hp > 0).length;
+        const targetAlive = Math.min(13, 4 + Math.floor(battle.dangerTier * 0.85) + (mode === "coop" ? 1 : 0));
+        battle.spawnTimer -= dt;
+        if (aliveCount < targetAlive && battle.spawnTimer <= 0) {
+          battle.spawnTimer = Math.max(0.55, 1.65 - battle.dangerTier * 0.08);
+          const coopBoost = mode === "coop" ? 1.3 : 1.0;
+          const hpScale = (1 + (battle.dangerTier - 1) * 0.16) * coopBoost;
+          const atkScale = 1 + (battle.dangerTier - 1) * 0.1;
+          const pool = battle.dangerTier <= 1
+            ? ENEMY_ROSTER.filter((e) => e.role === "mob" && e.line === "normal")
+            : ENEMY_ROSTER.filter((e) => e.role === "mob");
+          const tpl = pool[Math.floor(Math.random() * pool.length)];
+          const side = Math.random() < 0.7 ? 1 : -1;
+          const sx = side > 0 ? WALK_RIGHT + 40 + Math.random() * 120 : WALK_LEFT - 40 - Math.random() * 100;
+          const sy = WALK_TOP + 30 + Math.random() * (WALK_BOTTOM - WALK_TOP - 60);
+          const vr = Math.random();
+          const vKey = battle.dangerTier >= 2 && vr > 0.88 ? "elite" : vr > 0.7 ? "champion" : "normal";
+          spawnEnemy(tpl, hpScale, atkScale, sx, sy, vKey);
+        }
+        // Periodic Boss injection inside non-stop stream!
+        if (battle.kills >= battle.nextBossKill) {
+          battle.nextBossKill += 32 + battle.dangerTier * 4;
+          const bPool = ENEMY_ROSTER.filter((e) => e.role === "boss" || e.role === "miniboss");
+          const bTpl = bPool[Math.floor(Math.random() * bPool.length)];
+          const bHp = (1 + battle.dangerTier * 0.16) * (mode === "coop" ? 1.25 : 1.0);
+          spawnEnemy(bTpl, bHp, 1 + battle.dangerTier * 0.09, WALK_RIGHT + 80, 470, "boss");
+          applyEnv(true);
+          showBanner(`👑 ${bTpl.name} บุกเข้ามาแล้ว!`, true);
         }
       }
     }
@@ -2082,6 +2154,10 @@ function startArena(mode) {
     root.querySelector("#hud-hp-txt").textContent = `${Math.ceil(hero.hp)}/${hero.maxHp}`;
     root.querySelector("#hud-sp-fill").style.width = `${Math.round((hero.sp / Math.max(1, hero.maxSp)) * 100)}%`;
     root.querySelector("#hud-sp-txt").textContent = `${Math.floor(hero.sp)}/${hero.maxSp}`;
+    const expFill = root.querySelector("#hud-exp-fill");
+    const lvTxt = root.querySelector("#hud-lv-txt");
+    if (expFill) expFill.style.width = `${Math.min(100, Math.round(((profile.exp || 0) / getExpForNextLevel(profile.level || 1)) * 100))}%`;
+    if (lvTxt) lvTxt.textContent = String(profile.level || 1);
     root.querySelector("#hud-run-coins").textContent = `💰 ${battle.runCoins}${battle.runTickets ? ` · 🎟️${battle.runTickets}` : ""}`;
 
     const setCd = (btnId, maskId, val) => {

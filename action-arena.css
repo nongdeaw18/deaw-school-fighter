@@ -325,6 +325,7 @@ html, body {
 .aa-bar-fill { height: 100%; transition: width 0.08s linear; }
 .aa-bar-hp { background: linear-gradient(90deg, #16a34a, #4ade80); }
 .aa-bar-sp { background: linear-gradient(90deg, #0284c7, #38bdf8); }
+.aa-bar-exp { background: linear-gradient(90deg, #a855f7, #facc15); }
 .aa-bar-boss { background: linear-gradient(90deg, #b91c1c, #f87171); }
 .aa-bar-txt {
   position: absolute; inset: 0; font-size: 8.5px; font-weight: 900;
